@@ -2,7 +2,7 @@
 
 ResolvAI is an e-commerce customer-support demo built for Homingo Hack Days 2026, Track 1: Agents (Planning, Tools & Safety). It demonstrates a ReAct-style support workflow that identifies an order-related request, plans a simulated action, applies deterministic safety checks, and explains the result.
 
-The workflow uses rule-based intent and order-ID detection in browser JavaScript; it does not call an LLM. Sample orders and audit entries are stored in MongoDB. Refund processing and courier tracking are simulated, and no real payment gateway or courier service is connected.
+The workflow uses rule-based intent and order-ID detection in browser JavaScript; it does not call an LLM. Sample orders and audit entries are stored in MongoDB. Refund processing and courier tracking are simulated, and no real ecommerce marketplace, payment gateway, or courier service is connected.
 
 ## Table of contents
 
@@ -47,6 +47,12 @@ flowchart LR
 ```
 
 The browser detects an intent and an order ID using English and Hindi keyword rules. It then displays the planned steps and applies the demo's guardrails. Express and Mongoose read or update the sample order and audit data in MongoDB. Payment outcomes and courier tracking responses are not live integrations.
+
+### Marketplace identification
+
+The demo extracts an `ORD-...` reference and looks for an exact match in its sample orders. It does **not** determine whether an order came from Amazon, Flipkart, or another ecommerce platform: the sample order records do not contain a marketplace/source field, and the app has no marketplace connections. An order ID alone is not a reliable way to infer its source.
+
+For a live product, marketplace identification is a planned integration: with the customer's authorization, connect to the relevant platform APIs, store each platform's source and external order ID with the order, and look up orders using the verified connected account. If the source or order cannot be verified, ask the customer to clarify instead of guessing. This is future work, not functionality in this hackathon demo.
 
 ## Technology
 
@@ -156,6 +162,7 @@ The database name is set to `Resolve_AI` in the server. To use a different Mongo
 
 - Intent detection is deterministic keyword matching, not an LLM-based conversational system.
 - Orders and transactions are sample data; the demo is not connected to a production order system.
+- The demo cannot identify an order's marketplace from its ID and does not connect to Amazon, Flipkart, or other ecommerce platforms.
 - Refunds, courier tracking, and escalation are simulated. No real payment, courier, or human-support service is contacted.
 - Tailwind CSS and the selected fonts are loaded from external CDNs.
 
@@ -165,6 +172,7 @@ These are proposed improvements, not features currently implemented:
 
 - Add automated tests for the intent rules, safety guardrails, and API routes.
 - Explore an optional LLM-backed intent/response layer while retaining deterministic policy checks before any action.
+- For a live product, add authorized marketplace integrations, save marketplace/source metadata with each external order ID, and clarify rather than guess when an order source cannot be verified.
 - Connect to sandbox payment and courier APIs before considering any production integrations.
 - Before supporting multiple businesses, add real authentication and secure sessions, derive the tenant ID on the server, scope every database read/write (including reset and audit operations) to that tenant, and test that cross-tenant access is denied. The current API is unauthenticated and uses shared collections, so it is not production-ready for real customer data.
 
