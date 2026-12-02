@@ -29,7 +29,10 @@ The workflow uses rule-based intent and order-ID detection in browser JavaScript
 - Deterministic refund guardrail: requests up to ₹2,000 can proceed through the autonomous demo path; higher-value requests are escalated.
 - Sample order updates and audit-ledger entries persisted in MongoDB.
 - Demo data, architecture, and guardrails views, plus a control to reset the database to its sample state.
-- An illustrative multi-store section showing how separate ecommerce sessions should be isolated; it does not add authentication or tenant isolation to the API.
+- Email/password sign-up and login, email verification, password reset, logout, and account deletion.
+- Server-created workspaces with tenant-scoped order, ledger, update, and reset operations.
+- Authentication/API rate limits, secure HTTP headers, loading feedback, validation, empty-table messages, and a custom 404 page.
+- Optional PostHog analytics and Sentry browser error reporting, activated only after explicit consent and only when configured.
 - Optional text-to-speech playback through the browser's Web Speech API.
 
 ## How it works
@@ -87,7 +90,11 @@ The application libraries are Node.js, Express, Mongoose, and dotenv on the serv
 ├── css/                         # Shared styles
 ├── js/
 │   ├── app.js                   # UI behavior, intent detection, and demo workflow
+│   ├── auth.js                  # Login, verification/reset UX, and consent-gated telemetry
 │   └── sections-bootstrap.js    # Mounts page sections
+├── 404.html                     # Branded not-found page
+├── privacy.html                 # Privacy policy draft and tracking preferences
+├── terms.html                   # Terms of use draft
 ├── .env.example                 # Local environment variable example
 ├── index.html                   # Main page
 ├── package.json                 # Dependencies and start command
@@ -103,24 +110,43 @@ MongoDB Compass is optional and can be used to browse the database.
 
 ## Setup and run
 
-1. Start a MongoDB server. By default, ResolvAI connects to `mongodb://127.0.0.1:27017`.
-2. From the project root, install dependencies and start the app:
+1. Install MongoDB Server and `mongosh`, then start ResolvAI's isolated local, single-node replica set. This leaves any MongoDB service on port `27017` untouched:
 
    ```powershell
+   .\scripts\start-local-mongodb.ps1
+   ```
+
+   The local replica set stores data under `%LOCALAPPDATA%\ResolvAI\MongoDB\rs0` and listens only on `127.0.0.1:27018`. It enables transactions for development but does not provide high availability.
+
+2. Copy `.env.example` to `.env`, configure a working SMTP sender (required for account verification/reset), then install dependencies and start the app:
+
+   ```powershell
+   Copy-Item .env.example .env
    npm install
    npm start
    ```
 
 3. Open [http://localhost:3000](http://localhost:3000).
 
-On startup, the server connects to the `Resolve_AI` database and inserts the sample orders and transactions if the corresponding collections are empty. The app serves the frontend and API from the same local server.
+On startup, the server connects to the `Resolve_AI` database, assigns legacy demo records to a reserved demo workspace, and seeds its sample orders and transactions if empty. A new verified account receives its own isolated workspace and sample data. The app serves the frontend and API from the same local server.
+
+Run `npm test` for unit and HTTP tests. To exercise transactional rollback, reset, password reset, and account deletion against a replica set, set the integration URI to a disposable transaction-capable MongoDB and run:
+
+```powershell
+$env:MONGODB_INTEGRATION_TEST_URI = 'mongodb://127.0.0.1:27018/?replicaSet=rs0'
+npm run test:integration
+Remove-Item Env:\MONGODB_INTEGRATION_TEST_URI
+```
+
+The integration test creates and drops a uniquely named test database; never point it at production.
 
 ## Using the demo
 
-1. Choose one of the preset scenarios or enter a query referring to a sample order, such as `ORD-8492`.
-2. Select **Auto Run** or **Step-by-Step**. In step-by-step mode, use **Next Step** to inspect the trace or **Run All** to finish it.
-3. Review the sample orders, audit ledger, and guardrails in the right-hand panel.
-4. Use **Reset Data** to replace the current demo records with the initial sample orders and ledger entries.
+1. Create an account and follow the verification email. Configure SMTP before registering; unverified accounts cannot sign in.
+2. Choose one of the preset scenarios or enter a query referring to a sample order, such as `ORD-8492`.
+3. Select **Auto Run** or **Step-by-Step**. In step-by-step mode, use **Next Step** to inspect the trace or **Run All** to finish it.
+4. Review the sample orders, audit ledger, and guardrails in the right-hand panel.
+5. Use **Reset Data** to replace only your workspace's demo records. **Delete account** permanently removes your account and its live workspace data after password confirmation.
 
 The preset scenarios demonstrate a low-value refund, a tracking inquiry, an address update, and a high-value refund that is escalated. The app changes sample data only; it does not issue refunds or contact a courier.
 
@@ -130,22 +156,39 @@ The Express server provides these local endpoints:
 
 | Method | Path | Purpose |
 | --- | --- | --- |
-| `GET` | `/api/health` | Reports MongoDB connection status and database name. |
-| `GET` | `/api/state` | Returns the current orders and audit transactions. |
-| `PATCH` | `/api/orders/:orderId` | Updates an order's status or shipping address. |
-| `POST` | `/api/operations` | Records an audit transaction and applies a status update. |
-| `POST` | `/api/transactions` | Adds an audit-ledger transaction. |
-| `POST` | `/api/reset` | Replaces order and ledger data with the initial sample records. |
+| `GET` | `/api/health` | Reports MongoDB connection status, database name, and transaction support. |
+| `POST` | `/api/auth/register` | Creates an account and isolated workspace; sends a verification link. |
+| `POST` | `/api/auth/verify` | Verifies a one-time email token. |
+| `POST` | `/api/auth/verification-email` | Requests a replacement verification email. |
+| `POST` | `/api/auth/login` | Starts a seven-day HttpOnly session for a verified account. |
+| `POST` | `/api/auth/logout` | Revokes the current session. |
+| `GET` | `/api/auth/me` | Returns the signed-in account. |
+| `POST` | `/api/auth/forgot-password` | Sends a time-limited password reset link when the account exists. |
+| `POST` | `/api/auth/reset-password` | Changes the password and revokes existing sessions. |
+| `DELETE` | `/api/auth/account` | Deletes the authenticated account and its workspace after password confirmation. |
+| `GET` | `/api/state` | Returns only the authenticated user's workspace orders and transactions. |
+| `PATCH` | `/api/orders/:orderId` | Updates an order in the authenticated workspace. |
+| `POST` | `/api/operations` | Records an audit transaction and applies a workspace-scoped update. |
+| `POST` | `/api/transactions` | Adds an audit-ledger transaction to the authenticated workspace. |
+| `POST` | `/api/reset` | Replaces only the authenticated workspace data with sample records. |
 
-These endpoints are currently unauthenticated and operate on shared demo data. The multi-store section is an architecture illustration only; it does not make the API safe for multiple businesses or real customer information.
+All data-changing APIs require a valid session and same-origin browser request. MongoDB does not provide native row-level security; workspace isolation is enforced by server-side tenant filters and compound tenant indexes. Review and test that boundary before introducing shared-tenant membership or production data.
 
 ## Authentication and security
 
-Real multi-user or multi-store login is intentionally out of scope for this hackathon demo. The project demonstrates a simulated customer-support workflow using sample data; it does not manage real users, stores, or production business records. Adding a login screen alone would not protect data and could falsely suggest that the application is secure.
+The app now has email/password authentication, salted scrypt password hashes, one-time hashed verification/reset tokens, HttpOnly/SameSite session cookies, logout/revocation, origin checks, Helmet security headers, input checks, and rate limits. Auth routes are limited to 8 attempts per 15 minutes per client IP; API requests are limited to 120 per minute. These in-memory limits are per process; a horizontally scaled deployment needs a shared rate-limit store and correct trusted-proxy settings.
 
-There is no authentication or authorization in the current API. Authentication establishes a user's identity; authorization determines which data and actions that identity can access. The API has no identity provider, login/session flow, user roles, or server-enforced tenant isolation. Its endpoints operate on shared demo collections, including the reset endpoint. The multi-store page only illustrates a possible design and does not create real sessions or enforce isolation. Do not expose this demo to untrusted users or use real customer, order, or payment data.
+Each self-service account receives a server-generated tenant ID. API queries, modifications, reset, and account deletion are scoped to that tenant. This is application-level isolation—not database-native row-level security. MongoDB has no built-in RLS policies; do not describe this as native RLS. The demo currently gives each account its own workspace and has no shared workspace roles/invitations.
 
-Before production use, implement and test a complete security design: use a trusted identity provider and secure session handling; enforce user permissions and derive tenant scope from the verified server-side identity on every request; protect state-changing requests and secrets; use HTTPS, input validation, and appropriate rate limits; and maintain access-controlled audit records. These are future requirements, not protections currently provided by this project.
+MongoDB must be configured as a replica set (or use MongoDB Atlas) for operations that update multiple collections. Reset, account deletion, password reset/session revocation, and order operations run in transactions; on a standalone server these actions fail with HTTP 503 rather than risking partially written data. The server logs a warning on standalone startup and the signed-in UI displays the limitation. To use a local replica set, configure `mongod` with a replica-set name and initialize it with `rs.initiate()` in `mongosh`. Back up existing data and coordinate any service restart before changing an existing MongoDB installation.
+
+SMTP must be configured for verification and password-reset links. Production must use HTTPS and set `PUBLIC_APP_URL` to the canonical HTTPS origin. `TRUST_PROXY=true` should only be used behind a correctly configured trusted reverse proxy. PostHog and Sentry load only after opt-in and only if configured; the browser PostHog project key and Sentry DSN are public identifiers, not privileged API secrets. SMTP credentials and MongoDB credentials remain server-side.
+
+The policy pages are implementation drafts, not legal advice. Review them and set an actual operator/contact/jurisdiction before launch. The visible chat text is the transcript for browser text-to-speech; the project contains no video or pre-recorded audio to caption.
+
+### MongoDB Atlas backups
+
+Backups are not provisioned by this repository. In Atlas, enable Cloud Backup for the production cluster, select a retention schedule that meets your recovery requirements, restrict backup/restore roles, and periodically test a point-in-time restore into a separate cluster. Record the RPO/RTO, retention, access owners, and deletion/backup-expiry expectations. Do not store backup credentials in the frontend or commit them to `.env`.
 
 ## Configuration
 
@@ -153,10 +196,18 @@ The app loads optional variables from a local `.env` file:
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `MONGODB_URI` | `mongodb://127.0.0.1:27017` | MongoDB connection URI. |
+| `MONGODB_URI` | `mongodb://127.0.0.1:27018/?replicaSet=rs0` | MongoDB connection URI; the development default targets the local replica set. |
 | `PORT` | `3000` | Local HTTP port. |
+| `PUBLIC_APP_URL` | Local request origin | Canonical app URL used to build verification and reset links; required in production. |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE` | — | SMTP transport settings. |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_FROM` | — | Optional SMTP auth pair and required sender address. |
+| `POSTHOG_KEY` | — | Optional PostHog project key; tracking stays off until consent. |
+| `POSTHOG_HOST` | `https://us.i.posthog.com` | PostHog project host (for example the EU host). |
+| `SENTRY_DSN` | — | Optional browser Sentry DSN; tracking stays off until consent. |
+| `TRUST_PROXY` | `false` | Set to `true` only when deployed behind a trusted one-hop reverse proxy. |
+| `NODE_ENV` | — | Set to `production` to enable Secure session cookies. |
 
-The database name is set to `Resolve_AI` in the server. To use a different MongoDB server, create a `.env` file in the project root and set `MONGODB_URI`. The `.env` file is ignored by Git; do not commit credentials or secrets.
+The database name is set to `Resolve_AI` in the server. The `.env` file is ignored by Git; never expose or commit SMTP/MongoDB credentials.
 
 ## Limitations
 
@@ -165,16 +216,21 @@ The database name is set to `Resolve_AI` in the server. To use a different Mongo
 - The demo cannot identify an order's marketplace from its ID and does not connect to Amazon, Flipkart, or other ecommerce platforms.
 - Refunds, courier tracking, and escalation are simulated. No real payment, courier, or human-support service is contacted.
 - Tailwind CSS and the selected fonts are loaded from external CDNs.
+- Email-dependent flows require SMTP configuration. Optional telemetry requires service configuration and explicit browser consent.
+- Atlas backups, retention, restore drills, and production monitoring are operator tasks and are not enabled automatically.
+- Account deletion removes live records but cannot immediately erase data already retained in database backups.
 
 ## Possible next steps
 
-These are proposed improvements, not features currently implemented:
+Before production, the following operational and product work remains:
 
 - Add automated tests for the intent rules, safety guardrails, and API routes.
 - Explore an optional LLM-backed intent/response layer while retaining deterministic policy checks before any action.
 - For a live product, add authorized marketplace integrations, save marketplace/source metadata with each external order ID, and clarify rather than guess when an order source cannot be verified.
 - Connect to sandbox payment and courier APIs before considering any production integrations.
-- Before supporting multiple businesses, add real authentication and secure sessions, derive the tenant ID on the server, scope every database read/write (including reset and audit operations) to that tenant, and test that cross-tenant access is denied. The current API is unauthenticated and uses shared collections, so it is not production-ready for real customer data.
+- Configure Atlas backup retention and conduct restore drills; configure external rate-limit storage for multiple instances.
+- Add integration tests against MongoDB that prove cross-workspace reads, writes, reset, and deletion are denied.
+- Review legal policies, production CSP/CDN usage, SMTP deliverability, and telemetry retention with the deployment owner.
 
 ## Hackathon demo
 

@@ -69,16 +69,24 @@
     let databaseConnected = false;
 
     async function apiRequest(url, options = {}) {
-      const response = await fetch(url, {
-        ...options,
-        headers: {
-          'Content-Type': 'application/json',
-          ...options.headers
-        }
-      });
+      let response;
+      try {
+        response = await fetch(url, {
+          ...options,
+          headers: {
+            'Content-Type': 'application/json',
+            ...options.headers
+          }
+        });
+      } catch (error) {
+        if (window.Sentry) window.Sentry.captureException(error);
+        throw error;
+      }
       const result = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(result.error || `Request failed with status ${response.status}.`);
+        const error = new Error(result.error || `Request failed with status ${response.status}.`);
+        if (window.Sentry) window.Sentry.captureException(error);
+        throw error;
       }
       return result;
     }
@@ -642,16 +650,31 @@
     // Markdown Parser (bold, code, links)
     function formatMarkdown(text) {
       if (!text) return '';
-      return text
+      return escapeHtml(text)
         .replace(/\*\*(.*?)\*\*/g, '<strong class="text-cyan-300 font-semibold">$1</strong>')
         .replace(/\*(.*?)\*/g, '<em class="text-slate-200">$1</em>')
         .replace(/`(.*?)`/g, '<code class="bg-slate-800 text-cyan-400 px-1 py-0.5 rounded text-[11px] font-mono">$1</code>')
-        .replace(/\[(.*?)\]\((.*?)\)/g, '<a href="$2" target="_blank" class="text-cyan-400 underline hover:text-cyan-300">$1</a>');
+        .replace(/\[(.*?)\]\((.*?)\)/g, (match, label, href) => {
+          let link;
+          try {
+            link = new URL(href.replace(/&amp;/g, '&'), window.location.origin);
+          } catch {
+            return label;
+          }
+          if (link.protocol !== 'http:' && link.protocol !== 'https:') return label;
+          return `<a href="${escapeHtml(link.href)}" target="_blank" rel="noopener noreferrer" class="text-cyan-400 underline hover:text-cyan-300">${label}</a>`;
+        });
     }
 
     // Render Database Tables
     function renderOrders(highlightOrderId = null) {
       ordersTableBody.innerHTML = '';
+      if (liveOrders.length === 0) {
+        const row = document.createElement('tr');
+        row.innerHTML = '<td colspan="5" class="p-4 text-center text-slate-400">No orders yet. Orders added to this workspace will appear here.</td>';
+        ordersTableBody.appendChild(row);
+        return;
+      }
       liveOrders.forEach(o => {
         const tr = document.createElement('tr');
         tr.id = `row-order-${o.orderId}`;
@@ -679,13 +702,13 @@
 
         tr.innerHTML = `
           <td class="p-2 font-bold text-white">
-            <span class="cursor-copy hover:text-cyan-300" title="Click to copy Order ID" onclick="copyToClipboard('${o.orderId}')">${o.orderId}</span>
+            <span class="cursor-copy hover:text-cyan-300" title="Click to copy Order ID" data-copy-value="${escapeHtml(o.orderId)}">${escapeHtml(o.orderId)}</span>
           </td>
-          <td class="p-2 max-w-[140px] truncate text-slate-300" title="${o.itemName}">${o.itemName}</td>
+          <td class="p-2 max-w-[140px] truncate text-slate-300" title="${escapeHtml(o.itemName)}">${escapeHtml(o.itemName)}</td>
           <td class="p-2 text-slate-200">₹${o.amountINR.toLocaleString('en-IN')}</td>
-          <td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] ${statusBadge}">${statusLabel}</span></td>
+          <td class="p-2"><span class="px-1.5 py-0.5 rounded text-[10px] ${statusBadge}">${escapeHtml(statusLabel)}</span></td>
           <td class="p-2 text-right">
-            <button onclick="inspectOrderModal('${o.orderId}')" class="text-cyan-400 hover:text-cyan-300 text-[10px] underline font-sans">
+            <button type="button" data-inspect-order="${escapeHtml(o.orderId)}" class="text-cyan-400 hover:text-cyan-300 text-[10px] underline font-sans">
               ${currentLanguage === 'hi' ? 'देखें' : 'View'}
             </button>
           </td>
@@ -696,6 +719,12 @@
 
     function renderTransactions(highlightTxId = null) {
       ledgerTableBody.innerHTML = '';
+      if (auditLedger.length === 0) {
+        const row = document.createElement('tr');
+        row.innerHTML = '<td colspan="5" class="p-4 text-center text-slate-400">No activity yet. Updates to this workspace will appear here.</td>';
+        ledgerTableBody.appendChild(row);
+        return;
+      }
       auditLedger.forEach(tx => {
         const tr = document.createElement('tr');
         tr.id = `row-tx-${tx.txId}`;
@@ -707,12 +736,12 @@
 
         tr.innerHTML = `
           <td class="p-2 font-mono text-cyan-400">
-            <span class="cursor-copy hover:underline" title="Click to copy TxID" onclick="copyToClipboard('${tx.txId}')">${tx.txId}</span>
+            <span class="cursor-copy hover:underline" title="Click to copy TxID" data-copy-value="${escapeHtml(tx.txId)}">${escapeHtml(tx.txId)}</span>
           </td>
-          <td class="p-2 text-white font-mono">${tx.orderId}</td>
+          <td class="p-2 text-white font-mono">${escapeHtml(tx.orderId)}</td>
           <td class="p-2 text-slate-200 font-mono">₹${tx.amountINR.toLocaleString('en-IN')}</td>
-          <td class="p-2 text-slate-300 text-[10px]">${tx.type}</td>
-          <td class="p-2 ${statusClass} font-semibold text-[10px]">${tx.status}</td>
+          <td class="p-2 text-slate-300 text-[10px]">${escapeHtml(tx.type)}</td>
+          <td class="p-2 ${statusClass} font-semibold text-[10px]">${escapeHtml(tx.status)}</td>
         `;
         ledgerTableBody.appendChild(tr);
       });
@@ -731,12 +760,18 @@
         return;
       }
 
+      const resetButton = document.getElementById('btn-reset-db');
+      resetButton.disabled = true;
+      resetButton.setAttribute('aria-busy', 'true');
       try {
         await apiRequest('/api/reset', { method: 'POST' });
         await refreshDatabaseState();
         showToast(currentLanguage === 'hi' ? i18n.hi.toastReset : i18n.en.toastReset);
       } catch (error) {
         showToast(`Could not reset MongoDB data: ${error.message}`);
+      } finally {
+        resetButton.disabled = false;
+        resetButton.removeAttribute('aria-busy');
       }
     });
 
@@ -774,14 +809,14 @@
 
         chipsHtml = `
           <div class="mt-2.5 pt-2 border-t border-slate-700/60 flex flex-wrap gap-1.5 text-[10px]">
-            <button onclick="focusTab('db', '${orderIdText}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition flex items-center gap-1">
+            <button type="button" data-focus-tab="db" data-focus-id="${escapeHtml(orderIdText)}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 transition flex items-center gap-1">
               <span>🗄️</span> <span>${chipOrderText}</span>
             </button>
             ${txIdText ? `
-              <button onclick="focusTab('ledger', '${txIdText}')" class="px-2 py-0.5 rounded bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-800/80 transition flex items-center gap-1">
+              <button type="button" data-focus-tab="ledger" data-focus-id="${escapeHtml(txIdText)}" class="px-2 py-0.5 rounded bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-800/80 transition flex items-center gap-1">
                 <span>💳</span> <span>${chipLedgerText}</span>
               </button>
-              <button onclick="copyToClipboard('${txIdText}')" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1">
+              <button type="button" data-copy-value="${escapeHtml(txIdText)}" class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition flex items-center gap-1">
                 <span>📋</span> <span>${chipCopyText}</span>
               </button>
             ` : ''}
@@ -828,7 +863,13 @@
     }
 
     function escapeHtml(str) {
-      return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      return String(str).replace(/[&<>"']/g, character => ({
+        '&': '&amp;',
+        '<': '&lt;',
+        '>': '&gt;',
+        '"': '&quot;',
+        "'": '&#39;'
+      })[character]);
     }
 
     function focusTab(target, itemId) {
@@ -843,6 +884,18 @@
         if (row) row.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
     }
+
+    document.addEventListener('click', event => {
+      const target = event.target.closest('[data-copy-value], [data-inspect-order], [data-focus-tab]');
+      if (!target) return;
+      if (target.hasAttribute('data-copy-value')) {
+        copyToClipboard(target.dataset.copyValue);
+      } else if (target.hasAttribute('data-inspect-order')) {
+        inspectOrderModal(target.dataset.inspectOrder);
+      } else {
+        focusTab(target.dataset.focusTab, target.dataset.focusId);
+      }
+    });
 
     // Stepper & ReAct Visualization
     function setPhaseActive(phaseNum) {
@@ -883,7 +936,7 @@
         detailsHtml += `
         <div class="p-2 bg-slate-950/80 rounded-lg border border-slate-800 text-slate-300 font-mono text-[11px] leading-relaxed">
           <span class="text-cyan-400 font-bold block mb-0.5">${currentLanguage === 'hi' ? '🤔 विचार (Thought):' : '🤔 Thought Process:'}</span>
-          ${stepThought}
+          ${escapeHtml(stepThought)}
         </div>`;
       }
 
@@ -891,10 +944,10 @@
         detailsHtml += `
         <div class="p-2 bg-slate-950/80 rounded-lg border border-purple-900/50 text-[11px] font-mono">
           <div class="flex items-center justify-between text-purple-300 font-bold mb-1">
-            <span>⚙️ ${currentLanguage === 'hi' ? 'टूल निष्पादन:' : 'Invoking Tool:'} <code class="text-white">${step.toolCall.name}</code></span>
+            <span>⚙️ ${currentLanguage === 'hi' ? 'टूल निष्पादन:' : 'Invoking Tool:'} <code class="text-white">${escapeHtml(step.toolCall.name)}</code></span>
             <span class="text-[9px] px-1.5 py-0.2 rounded bg-purple-900/50 text-purple-200">Async Webhook</span>
           </div>
-          <pre class="text-[10px] text-purple-200 overflow-x-auto">${JSON.stringify(step.toolCall.params, null, 2)}</pre>
+          <pre class="text-[10px] text-purple-200 overflow-x-auto">${escapeHtml(JSON.stringify(step.toolCall.params, null, 2))}</pre>
         </div>`;
       }
 
@@ -904,12 +957,12 @@
         detailsHtml += `
         <div class="p-2 bg-slate-950/80 rounded-lg border ${step.policyCheck.passed ? 'border-emerald-800/80' : 'border-rose-800/80'} text-[11px] font-mono">
           <div class="flex items-center justify-between font-bold mb-1 ${step.policyCheck.passed ? 'text-emerald-400' : 'text-rose-400'}">
-            <span>🛡️ ${currentLanguage === 'hi' ? 'सुरक्षा नियम जांच:' : 'Guardrail Verification:'} ${step.policyCheck.ruleName}</span>
+            <span>🛡️ ${currentLanguage === 'hi' ? 'सुरक्षा नियम जांच:' : 'Guardrail Verification:'} ${escapeHtml(step.policyCheck.ruleName)}</span>
             <span class="text-[9px] px-1.5 py-0.2 rounded ${step.policyCheck.passed ? 'bg-emerald-950 text-emerald-300' : 'bg-rose-950 text-rose-300'} font-bold">
               ${step.policyCheck.passed ? passText : failText}
             </span>
           </div>
-          <p class="text-[10px] text-slate-300">${currentLanguage === 'hi' ? (step.policyCheck.reasonHi || step.policyCheck.reason) : step.policyCheck.reason}</p>
+          <p class="text-[10px] text-slate-300">${escapeHtml(currentLanguage === 'hi' ? (step.policyCheck.reasonHi || step.policyCheck.reason) : step.policyCheck.reason)}</p>
         </div>`;
       }
 
@@ -917,14 +970,14 @@
         detailsHtml += `
         <div class="p-2 bg-slate-950/80 rounded-lg border border-emerald-900/50 text-[11px] font-mono">
           <span class="text-emerald-400 font-bold block mb-1">🔍 ${currentLanguage === 'hi' ? 'अवलोकन (Observation):' : 'Tool Observation:'}</span>
-          <pre class="text-[10px] text-emerald-200 overflow-x-auto">${typeof step.observation === 'object' ? JSON.stringify(step.observation, null, 2) : step.observation}</pre>
+          <pre class="text-[10px] text-emerald-200 overflow-x-auto">${escapeHtml(typeof step.observation === 'object' ? JSON.stringify(step.observation, null, 2) : step.observation)}</pre>
         </div>`;
       }
 
       card.innerHTML = `
         <div class="flex items-center justify-between text-xs">
-          <span class="font-bold text-white font-mono">${currentLanguage === 'hi' ? 'चरण' : 'Step'} ${step.stepNumber}: ${stepTitle}</span>
-          <span class="px-2 py-0.5 text-[10px] font-mono rounded-md ${phaseBadgeColor}">${step.phase}</span>
+          <span class="font-bold text-white font-mono">${currentLanguage === 'hi' ? 'चरण' : 'Step'} ${escapeHtml(step.stepNumber)}: ${escapeHtml(stepTitle)}</span>
+          <span class="px-2 py-0.5 text-[10px] font-mono rounded-md ${phaseBadgeColor}">${escapeHtml(step.phase)}</span>
         </div>
         ${detailsHtml}
       `;
@@ -935,6 +988,7 @@
 
     function finishExecution() {
       isProcessing = false;
+      setChatLoading(false);
       stepCounter.textContent = currentLanguage === 'hi' ? i18n.hi.stepCounterCompleted : i18n.en.stepCounterCompleted;
       stepCounter.className = 'text-[11px] font-mono text-emerald-400 bg-emerald-950/60 border border-emerald-800/80 px-2 py-0.5 rounded';
       setPhaseActive(6);
@@ -957,6 +1011,7 @@
           await step.mutations();
         } catch (error) {
           isProcessing = false;
+          setChatLoading(false);
           stepCounter.textContent = currentLanguage === 'hi' ? 'डेटाबेस सेव विफल' : 'Database save failed';
           showToast(`Could not save changes to MongoDB: ${error.message}`);
           try {
@@ -967,6 +1022,17 @@
             const loadError = document.getElementById('section-load-error');
             loadError.textContent = `MongoDB could not be refreshed after a failed save. ${refreshError.message}`;
             loadError.classList.remove('hidden');
+          }
+
+          function setChatLoading(loading) {
+            const sendButton = document.getElementById('btn-send-chat');
+            chatInput.disabled = loading;
+            sendButton.disabled = loading;
+            chatForm.setAttribute('aria-busy', String(loading));
+            document.querySelectorAll('[id^="preset-"]').forEach(button => { button.disabled = loading; });
+            document.getElementById('label-send-btn').textContent = loading
+              ? (currentLanguage === 'hi' ? 'कार्य जारी है…' : 'Working…')
+              : (currentLanguage === 'hi' ? i18n.hi.sendBtn : i18n.en.sendBtn);
           }
           return;
         }
@@ -1001,6 +1067,7 @@
       }
       if (isProcessing) return;
       isProcessing = true;
+      setChatLoading(true);
 
       traceContainer.innerHTML = '';
       currentTraceSteps = [];

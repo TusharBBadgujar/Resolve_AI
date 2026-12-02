@@ -5,11 +5,15 @@
   "description": "ResolvAI support-agent demo with MongoDB persistence",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "test:integration": "node --test test/atomicity.integration.test.js"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "mongoose": "^8.9.5"
+    "express-rate-limit": "^8.7.5",
+    "helmet": "^8.3.0",
+    "mongoose": "^8.9.5",
+    "nodemailer": "^10.6.2"
   }
 }

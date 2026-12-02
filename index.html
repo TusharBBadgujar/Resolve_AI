@@ -19,6 +19,53 @@
 </head>
 <body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col selection:bg-cyan-500 selection:text-white antialiased">
 
+  <section id="auth-loading" class="auth-screen" role="status" aria-live="polite">
+    <div class="auth-card auth-loading-card"><span class="loading-spinner" aria-hidden="true"></span><p>Checking your session…</p></div>
+  </section>
+
+  <section id="auth-screen" class="auth-screen" aria-labelledby="auth-title" hidden>
+    <div class="auth-card">
+      <a class="auth-brand" href="/">ResolvAI</a>
+      <h1 id="auth-title">Sign in to your workspace</h1>
+      <p class="auth-copy">Create an account to get a private workspace. Verify your email before signing in.</p>
+      <p id="auth-notice" class="auth-notice" role="status" aria-live="polite"></p>
+      <form id="login-form" class="auth-form">
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+        <button type="submit">Sign in</button>
+        <button type="button" class="auth-link" data-auth-view="forgot">Forgot password?</button>
+        <button type="button" class="auth-link" data-auth-view="verification">Resend verification email</button>
+        <button type="button" class="auth-link" data-auth-view="register">Create an account</button>
+      </form>
+      <form id="register-form" class="auth-form" hidden>
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <label>Password <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+        <p class="auth-help">Use at least 12 characters. Each account receives an isolated workspace.</p>
+        <button type="submit">Create account</button>
+        <button type="button" class="auth-link" data-auth-view="login">Back to sign in</button>
+      </form>
+      <form id="forgot-form" class="auth-form" hidden>
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <button type="submit">Send reset link</button>
+        <button type="button" class="auth-link" data-auth-view="login">Back to sign in</button>
+      </form>
+      <form id="verification-form" class="auth-form" hidden>
+        <label>Email <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+        <button type="submit">Send verification link</button>
+        <button type="button" class="auth-link" data-auth-view="login">Back to sign in</button>
+      </form>
+      <form id="reset-form" class="auth-form" hidden>
+        <label>New password <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+        <button type="submit">Update password</button>
+      </form>
+      <p class="auth-copy"><a href="privacy.html">Privacy Policy</a> · <a href="terms.html">Terms</a></p>
+    </div>
+  </section>
+
+  <div id="protected-app" hidden>
+  <div id="database-warning" class="mx-auto mt-3 max-w-[1600px] rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-100" role="status" hidden>
+    This MongoDB server is standalone. Reset, account deletion, password reset, and order operations need a replica set or MongoDB Atlas to run atomically.
+  </div>
   <!-- Top Navigation Bar -->
   <div id="mount-navbar"></div>
 
@@ -53,7 +100,7 @@
         <div>
           <p class="mb-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-cyan-300">Multi-store architecture concept</p>
           <h2 id="tenant-demo-title" class="text-xl font-bold tracking-tight text-white">One support platform. Separate store sessions.</h2>
-          <p class="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">Multiple ecommerce businesses can use the same service at the same time. Each signed-in store gets its own session, and requests should only return records belonging to that store.</p>
+          <p class="mt-2 max-w-3xl text-sm leading-relaxed text-slate-300">Each verified account receives a separate workspace. The API derives the workspace from the signed-in server session and scopes order and ledger operations to it.</p>
         </div>
         <span class="inline-flex shrink-0 items-center gap-2 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300">
           <span class="h-2 w-2 rounded-full bg-emerald-400"></span> 3 separate sessions
@@ -61,17 +108,17 @@
       </div>
 
       <div class="mt-4 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100" role="note">
-        <strong>Important:</strong> This is a visual architecture example with fictional data, not a login or security feature. The current demo API has no authentication or tenant-level data isolation. Do not use real customer data or treat this demo as production-ready.
+        <strong>Important:</strong> Account login and server-side workspace scoping are implemented. The store selector below remains a fictional UI preview, not a real account switcher. MongoDB does not provide native row-level security, and this hackathon demo is not production-ready for real customer data.
       </div>
 
       <div class="mt-4 grid gap-4 md:grid-cols-2">
         <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
-          <h3 class="text-sm font-bold text-white">Why real multiple logins are not included</h3>
-          <p class="mt-2 text-xs leading-relaxed text-slate-300">This hackathon prototype focuses on demonstrating the support-agent workflow with fictional sample orders, not managing real stores or user accounts. A login screen without a complete server-side identity, session, authorization, and tenant-isolation system would give a misleading sense of security. The store switcher below is only a visual illustration; it does not sign anyone in.</p>
+          <h3 class="text-sm font-bold text-white">Account workspaces</h3>
+          <p class="mt-2 text-xs leading-relaxed text-slate-300">Create an account with a verified email to receive a separate workspace. Each workspace has its own sample orders and audit ledger. Account deletion removes the user's live workspace data after password confirmation.</p>
         </div>
         <div class="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
           <h3 class="text-sm font-bold text-white">Authentication and security boundary</h3>
-          <p class="mt-2 text-xs leading-relaxed text-slate-300">Authentication verifies who a user is; authorization decides which store and actions that user may access. Neither is implemented here: the API is unauthenticated, uses shared demo records, and does not enforce tenant access. A production version needs secure identity and session management, server-checked roles and tenant scope on every endpoint, protected secrets and transport, and security testing before handling real data.</p>
+          <p class="mt-2 text-xs leading-relaxed text-slate-300">The API verifies sessions and derives tenant scope server-side; clients cannot choose a tenant ID. MongoDB row isolation is enforced by application queries, not native database RLS. The preview selector is fictional and cannot switch accounts.</p>
         </div>
       </div>
 
@@ -118,7 +165,7 @@
           </div>
           <p id="tenant-isolation-status" class="mt-3 flex items-start gap-2 text-xs leading-relaxed text-slate-400" role="status">
             <span aria-hidden="true" class="text-emerald-400">●</span>
-            <span>Switch the preview to see each fictional store's separate session and sample order. In a real system, the server must enforce this boundary on every API request.</span>
+            <span>Switch the preview to see fictional sample sessions. Real accounts cannot switch workspaces through this preview; the server scopes their API requests to the authenticated tenant.</span>
           </p>
         </div>
       </div>
@@ -131,6 +178,15 @@
   <div id="mount-footer"></div>
 
   <p id="section-load-error" class="hidden m-4 rounded-xl border border-rose-700 bg-rose-950 p-4 text-sm text-rose-200" role="alert"></p>
+  </div>
+
+  <aside id="analytics-consent" class="consent-banner" aria-label="Privacy choices" hidden>
+    <p>Optional analytics and error reports help improve ResolvAI. They are off until you choose. See our <a href="privacy.html">Privacy Policy</a>.</p>
+    <div>
+      <button id="consent-reject" type="button">Reject optional tracking</button>
+      <button id="consent-accept" type="button">Allow optional tracking</button>
+    </div>
+  </aside>
 
   <!-- Each section registers its markup before the app starts. -->
   <script defer src="Navbar/section.js"></script>
@@ -141,6 +197,7 @@
   <script defer src="About_%26_Contact/section.js"></script>
   <script defer src="Footer/section.js"></script>
   <script defer src="js/sections-bootstrap.js"></script>
+  <script defer src="js/auth.js"></script>
   <script defer src="js/app.js"></script>
   <script defer src="js/multi-tenant-demo.js"></script>
 </body>
