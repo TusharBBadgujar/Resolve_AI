@@ -986,6 +986,17 @@
       traceContainer.scrollTop = traceContainer.scrollHeight;
     }
 
+    function setChatLoading(loading) {
+      const sendButton = document.getElementById('btn-send-chat');
+      chatInput.disabled = loading;
+      sendButton.disabled = loading;
+      chatForm.setAttribute('aria-busy', String(loading));
+      document.querySelectorAll('[id^="preset-"]').forEach(button => { button.disabled = loading; });
+      document.getElementById('label-send-btn').textContent = loading
+        ? (currentLanguage === 'hi' ? 'कार्य जारी है…' : 'Working…')
+        : (currentLanguage === 'hi' ? i18n.hi.sendBtn : i18n.en.sendBtn);
+    }
+
     function finishExecution() {
       isProcessing = false;
       setChatLoading(false);
@@ -1022,17 +1033,6 @@
             const loadError = document.getElementById('section-load-error');
             loadError.textContent = `MongoDB could not be refreshed after a failed save. ${refreshError.message}`;
             loadError.classList.remove('hidden');
-          }
-
-          function setChatLoading(loading) {
-            const sendButton = document.getElementById('btn-send-chat');
-            chatInput.disabled = loading;
-            sendButton.disabled = loading;
-            chatForm.setAttribute('aria-busy', String(loading));
-            document.querySelectorAll('[id^="preset-"]').forEach(button => { button.disabled = loading; });
-            document.getElementById('label-send-btn').textContent = loading
-              ? (currentLanguage === 'hi' ? 'कार्य जारी है…' : 'Working…')
-              : (currentLanguage === 'hi' ? i18n.hi.sendBtn : i18n.en.sendBtn);
           }
           return;
         }
@@ -1525,6 +1525,49 @@ Only the demo record changed. No live order was changed, and the courier was not
             guardrailPassed: false
           });
         }
+      } else {
+        currentTraceSteps.push({
+          stepNumber: 2,
+          phaseNumber: 2,
+          phase: 'TOOL_PLAN',
+          title: 'Look Up Sample Order',
+          titleHi: 'नमूना ऑर्डर खोजें',
+          thought: `Looking up sample order '${targetOrder.orderId}' without taking an action.`,
+          thoughtHi: `नमूना ऑर्डर '${targetOrder.orderId}' देखा जा रहा है; कोई कार्रवाई नहीं की जाएगी।`,
+          toolCall: {
+            name: 'mongoDB.orders.findOne',
+            params: { orderId: targetOrder.orderId }
+          },
+          observation: {
+            orderId: targetOrder.orderId,
+            item: targetOrder.itemName,
+            amountINR: targetOrder.amountINR,
+            status: targetOrder.status
+          }
+        });
+        currentTraceSteps.push({
+          stepNumber: 3,
+          phaseNumber: 5,
+          phase: 'SYNTHESIS',
+          title: 'Summarize Sample Order',
+          titleHi: 'नमूना ऑर्डर का सारांश',
+          thought: 'Summarizing the sample order and asking what support is needed.',
+          thoughtHi: 'नमूना ऑर्डर का सारांश देकर पूछा जा रहा है कि किस सहायता की आवश्यकता है।',
+          finalReplyEn: `I found sample order **#${targetOrder.orderId}** (${targetOrder.itemName}).
+
+• **Status:** ${targetOrder.status}
+• **Amount:** ₹${targetOrder.amountINR.toLocaleString('en-IN')}
+
+No action was taken. Ask about tracking, or describe the issue if you need help with a refund.`,
+          finalReplyHi: `मुझे नमूना ऑर्डर **#${targetOrder.orderId}** (${targetOrder.itemName}) मिल गया।
+
+• **स्थिति:** ${targetOrder.status}
+• **राशि:** ₹${targetOrder.amountINR.toLocaleString('en-IN')}
+
+कोई कार्रवाई नहीं की गई। ट्रैकिंग के बारे में पूछें या रिफंड सहायता के लिए समस्या बताएं।`,
+          orderId: targetOrder.orderId,
+          guardrailPassed: true
+        });
       }
 
       startExecution();
